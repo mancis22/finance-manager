@@ -1,4 +1,4 @@
-import React, { createContext, useContext, useEffect, useState, useCallback, useMemo } from 'react';
+import React, { createContext, useContext, useEffect, useState, useCallback, useMemo, useRef } from 'react';
 import {
   Account,
   AttachmentDoc,
@@ -23,7 +23,8 @@ import {
 } from '../types/finance';
 import { createInitialDatabase } from '../data/initialStore';
 import { generateUuid, hashPinSimple, nowIsoJakarta, todayJakartaIsoDate } from '../utils/formatters';
-import { computeAccountBalance } from '../utils/financeEngine';
+import { buildLiveSystemAlerts, computeAccountBalance, dispatchH3BrowserNotifications } from '../utils/financeEngine';
+import { verifyBiometricCredential } from '../utils/webauthn';
 
 const STORAGE_KEY = 'pfm_v2_database_store';
 
@@ -36,7 +37,12 @@ interface FinanceContextValue {
   theme: ThemeMode;
   isLocked: boolean;
   unlockWithPin: (pin: string) => boolean;
+  unlockWithBiometric: () => Promise<{ ok: boolean; error?: string }>;
   lockNow: () => void;
+  syncStatus: 'idle' | 'syncing' | 'error';
+  syncPushToGas: (silent?: boolean) => Promise<{ ok: boolean; error?: string }>;
+  syncPullFromGas: () => Promise<{ ok: boolean; snapshot?: FinanceDatabase; syncedAt?: string; error?: string }>;
+  applyPulledDatabase: (remoteDb: FinanceDatabase) => void;
   toast: { message: string; type: 'success' | 'error' | 'info' } | null;
   showToast: (message: string, type?: 'success' | 'error' | 'info') => void;
 
@@ -189,7 +195,20 @@ export const FinanceProvider: React.FC<{ children: React.ReactNode }> = ({ child
   const lang = profile?.language ?? 'id';
   const theme = profile?.theme ?? 'light';
 
-  const [isLocked, setIsLocked] = useState<boolean>(() => Boolean(profile?.pin_enabled && profile?.pin_hash));
+  const [syncStatus, setSyncStatus] = useState<'idle' | 'syncing' | 'error'>('idle');
+  const skipNextAutoSyncRef = useRef(true);
+
+  const hasSecurityLock = Boolean(
+    (profile?.pin_enabled && profile?.pin_hash) ||
+      (profile?.biometric_enabled && profile?.biometric_credential_id)
+  );
+
+  const [isLocked, setIsLocked] = useState<boolean>(() =>
+    Boolean(
+      (profile?.pin_enabled && profile?.pin_hash) ||
+        (profile?.biometric_enabled && profile?.biometric_credential_id)
+    )
+  );
 
   const showToast = useCallback((message: string, type: 'success' | 'error' | 'info' = 'success') => {
     setToast({ message, type });
@@ -230,8 +249,8 @@ export const FinanceProvider: React.FC<{ children: React.ReactNode }> = ({ child
 
   // Auto-lock inactivity timer
   useEffect(() => {
-    if (!profile?.pin_enabled || !profile?.pin_hash || isLocked) return;
-    const minutes = Math.max(1, profile.auto_lock_minutes || 5);
+    if (!hasSecurityLock || isLocked) return;
+    const minutes = Math.max(1, profile?.auto_lock_minutes || 5);
     let timer = setTimeout(() => setIsLocked(true), minutes * 60 * 1000);
     const resetTimer = () => {
       clearTimeout(timer);
@@ -244,7 +263,14 @@ export const FinanceProvider: React.FC<{ children: React.ReactNode }> = ({ child
       window.removeEventListener('pointerdown', resetTimer);
       window.removeEventListener('keydown', resetTimer);
     };
-  }, [profile?.pin_enabled, profile?.pin_hash, profile?.auto_lock_minutes, isLocked]);
+  }, [hasSecurityLock, profile?.auto_lock_minutes, isLocked]);
+
+  // H-3 & due-date browser notifications
+  useEffect(() => {
+    if (isLocked || !profile?.h3_notifications_enabled) return;
+    const alerts = buildLiveSystemAlerts(db);
+    dispatchH3BrowserNotifications(alerts, true);
+  }, [db, isLocked, profile?.h3_notifications_enabled]);
 
   const unlockWithPin = useCallback(
     (pin: string) => {
@@ -261,11 +287,180 @@ export const FinanceProvider: React.FC<{ children: React.ReactNode }> = ({ child
     [profile?.pin_hash]
   );
 
+  const unlockWithBiometric = useCallback(async () => {
+    if (!profile?.biometric_credential_id) {
+      return { ok: false, error: 'Kredensial biometrik belum terdaftar di perangkat ini.' };
+    }
+    try {
+      const verified = await verifyBiometricCredential(profile.biometric_credential_id);
+      if (verified) {
+        setIsLocked(false);
+        return { ok: true };
+      }
+      return { ok: false, error: 'Verifikasi biometrik gagal.' };
+    } catch (err: unknown) {
+      return {
+        ok: false,
+        error: err instanceof Error ? err.message : 'Verifikasi biometrik dibatalkan atau tidak tersedia.',
+      };
+    }
+  }, [profile?.biometric_credential_id]);
+
   const lockNow = useCallback(() => {
-    if (profile?.pin_enabled && profile?.pin_hash) {
+    if (hasSecurityLock) {
       setIsLocked(true);
     }
-  }, [profile?.pin_enabled, profile?.pin_hash]);
+  }, [hasSecurityLock]);
+
+  const syncPushToGas = useCallback(
+    async (silent = false): Promise<{ ok: boolean; error?: string }> => {
+      const targetUrl = profile?.gas_webapp_url?.trim();
+      if (!targetUrl || !targetUrl.startsWith('https://script.google.com/macros/')) {
+        const msg = 'URL Web App Google Apps Script belum valid.';
+        if (!silent) showToast(msg, 'error');
+        return { ok: false, error: msg };
+      }
+      if (typeof navigator !== 'undefined' && !navigator.onLine) {
+        const msg = 'Perangkat sedang offline. Sinkronisasi ditunda.';
+        if (!silent) showToast(msg, 'error');
+        return { ok: false, error: msg };
+      }
+
+      setSyncStatus('syncing');
+      try {
+        const syncedAt = nowIsoJakarta();
+        const res = await fetch('/api/gas-proxy', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            url: targetUrl,
+            method: 'POST',
+            payload: {
+              action: 'sync_push',
+              schema_version: db.schema_version,
+              pushed_at: syncedAt,
+              snapshot: db,
+            },
+          }),
+        });
+        const json = await res.json();
+        if (!res.ok || !json.ok || json.data?.ok === false) {
+          const errMsg =
+            json.data?.error ||
+            json.error ||
+            (json.data?.rawText
+              ? 'Endpoint Apps Script belum menggunakan kode Sync Push/Pull terbaru.'
+              : 'Gagal mengirim data ke Google Apps Script.');
+          throw new Error(errMsg);
+        }
+
+        skipNextAutoSyncRef.current = true;
+        setDb((prev) => ({
+          ...prev,
+          Profiles: prev.Profiles.map((p, idx) =>
+            idx === 0 ? { ...p, last_synced_at: syncedAt, updated_at: syncedAt } : p
+          ),
+        }));
+        setSyncStatus('idle');
+        if (!silent) showToast('Snapshot database berhasil dikirim ke Google Apps Script');
+        return { ok: true };
+      } catch (err: unknown) {
+        setSyncStatus('error');
+        const msg = err instanceof Error ? err.message : 'Gagal sinkronisasi ke cloud.';
+        if (!silent) showToast(msg, 'error');
+        return { ok: false, error: msg };
+      }
+    },
+    [db, profile?.gas_webapp_url, showToast]
+  );
+
+  const syncPullFromGas = useCallback(async (): Promise<{
+    ok: boolean;
+    snapshot?: FinanceDatabase;
+    syncedAt?: string;
+    error?: string;
+  }> => {
+    const targetUrl = profile?.gas_webapp_url?.trim();
+    if (!targetUrl || !targetUrl.startsWith('https://script.google.com/macros/')) {
+      return { ok: false, error: 'URL Web App Google Apps Script belum valid.' };
+    }
+    if (typeof navigator !== 'undefined' && !navigator.onLine) {
+      return { ok: false, error: 'Perangkat sedang offline. Sambungkan internet untuk menarik data.' };
+    }
+
+    setSyncStatus('syncing');
+    try {
+      const pullUrl = `${targetUrl}${targetUrl.includes('?') ? '&' : '?'}action=sync_pull`;
+      const res = await fetch('/api/gas-proxy', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ url: pullUrl, method: 'GET' }),
+      });
+      const json = await res.json();
+      if (!res.ok || !json.ok || json.data?.ok === false) {
+        throw new Error(json.data?.error || json.error || 'Gagal menarik snapshot dari Google Apps Script.');
+      }
+
+      const snapshot = json.data?.snapshot as FinanceDatabase | undefined;
+      if (!snapshot || !Array.isArray(snapshot.Accounts) || !Array.isArray(snapshot.Transactions)) {
+        throw new Error(
+          json.data?.message || 'Belum ada snapshot cloud tersimpan di Google Drive, atau kode GAS perlu diperbarui.'
+        );
+      }
+
+      setSyncStatus('idle');
+      return { ok: true, snapshot, syncedAt: json.data?.synced_at || nowIsoJakarta() };
+    } catch (err: unknown) {
+      setSyncStatus('error');
+      return {
+        ok: false,
+        error: err instanceof Error ? err.message : 'Gagal menarik data dari cloud.',
+      };
+    }
+  }, [profile?.gas_webapp_url]);
+
+  const applyPulledDatabase = useCallback((remoteDb: FinanceDatabase) => {
+    const now = nowIsoJakarta();
+    skipNextAutoSyncRef.current = true;
+    setDb((prev) => {
+      const localProf = prev.Profiles[0];
+      const remoteProf = remoteDb.Profiles?.[0] || localProf;
+      const mergedProfiles = [
+        {
+          ...remoteProf,
+          biometric_enabled: localProf?.biometric_enabled ?? false,
+          biometric_credential_id: localProf?.biometric_credential_id ?? '',
+          last_synced_at: now,
+          updated_at: now,
+        },
+        ...(remoteDb.Profiles?.slice(1) || []),
+      ];
+      return {
+        ...createInitialDatabase(),
+        ...remoteDb,
+        Profiles: mergedProfiles,
+        AuditLogs: [
+          makeAudit('System', 'sync_pull', 'restore', 'Sinkronisasi dua arah: tarik snapshot dari Google Apps Script'),
+          ...(remoteDb.AuditLogs || []),
+        ],
+      };
+    });
+  }, []);
+
+  // Debounced auto-sync to Google Apps Script when enabled
+  useEffect(() => {
+    if (skipNextAutoSyncRef.current) {
+      skipNextAutoSyncRef.current = false;
+      return;
+    }
+    if (!profile?.auto_sync_gas || !profile?.gas_webapp_url || isLocked) return;
+    if (typeof navigator !== 'undefined' && !navigator.onLine) return;
+
+    const timer = setTimeout(() => {
+      void syncPushToGas(true);
+    }, 2500);
+    return () => clearTimeout(timer);
+  }, [db, profile?.auto_sync_gas, profile?.gas_webapp_url, isLocked, syncPushToGas]);
 
   const updateProfile = useCallback((patch: Partial<Profile>, logSummary?: string) => {
     const now = nowIsoJakarta();
@@ -1127,7 +1322,12 @@ export const FinanceProvider: React.FC<{ children: React.ReactNode }> = ({ child
       theme,
       isLocked,
       unlockWithPin,
+      unlockWithBiometric,
       lockNow,
+      syncStatus,
+      syncPushToGas,
+      syncPullFromGas,
+      applyPulledDatabase,
       toast,
       showToast,
       updateProfile,
@@ -1181,7 +1381,12 @@ export const FinanceProvider: React.FC<{ children: React.ReactNode }> = ({ child
       theme,
       isLocked,
       unlockWithPin,
+      unlockWithBiometric,
       lockNow,
+      syncStatus,
+      syncPushToGas,
+      syncPullFromGas,
+      applyPulledDatabase,
       toast,
       showToast,
       updateProfile,

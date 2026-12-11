@@ -38,6 +38,11 @@ export interface Profile extends BaseRecord {
   auto_lock_minutes: number;
   hide_balances: boolean;
   gas_webapp_url: string;
+  biometric_enabled?: boolean;
+  biometric_credential_id?: string;
+  auto_sync_gas?: boolean;
+  last_synced_at?: string;
+  h3_notifications_enabled?: boolean;
 }
 
 // 2. FamilyMembers

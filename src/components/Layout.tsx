@@ -25,11 +25,14 @@ import {
   Menu,
   X,
   Lock,
+  CloudUpload,
 } from 'lucide-react';
 import { useFinance } from '../context/FinanceContext';
 import { ModuleKey } from '../types/finance';
 import { MODULE_LABELS, t } from '../utils/i18n';
 import { GlobalSearchModal } from './GlobalSearchModal';
+import { OfflineIndicator } from './OfflineIndicator';
+import { PWAInstallButton } from './PWAInstallButton';
 
 const MAIN_MENU: Array<{ key: ModuleKey; icon: React.FC<{ className?: string }> }> = [
   { key: 'dashboard', icon: LayoutDashboard },
@@ -62,8 +65,15 @@ export const Layout: React.FC<{
     profile,
     toggleHideBalances,
     lockNow,
+    syncStatus,
+    syncPushToGas,
     toast,
   } = useFinance();
+
+  const hasSecurityLock = Boolean(
+    (profile.pin_enabled && profile.pin_hash) ||
+      (profile.biometric_enabled && profile.biometric_credential_id)
+  );
 
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
   const [searchOpen, setSearchOpen] = useState(false);
@@ -78,14 +88,14 @@ export const Layout: React.FC<{
   return (
     <div className="min-h-screen bg-slate-50 text-slate-900 dark:bg-slate-950 dark:text-slate-100">
       {/* Desktop Sidebar */}
-      <aside className="no-print fixed inset-y-0 left-0 z-30 hidden w-64 flex-col border-r border-slate-200 bg-white dark:border-slate-800 dark:bg-slate-900 lg:flex">
-        <div className="flex h-16 items-center border-b border-slate-200 px-5 dark:border-slate-800">
+      <aside className="no-print fixed inset-y-0 left-0 z-30 hidden w-64 flex-col border-r border-slate-200/80 bg-white dark:border-slate-800 dark:bg-slate-900 lg:flex">
+        <div className="flex h-16 items-center border-b border-slate-200/80 px-5 dark:border-slate-800">
           <span className="font-display text-base font-bold tracking-tight text-slate-900 dark:text-white whitespace-nowrap">
             Personal Finance Manager
           </span>
         </div>
 
-        <nav className="flex-1 space-y-0.5 overflow-y-auto px-3 py-4" aria-label="Main Navigation">
+        <nav className="flex-1 space-y-1 overflow-y-auto px-3 py-4" aria-label="Main Navigation">
           {MAIN_MENU.map((item) => {
             const Icon = item.icon;
             const active = activeModule === item.key;
@@ -94,10 +104,10 @@ export const Layout: React.FC<{
                 key={item.key}
                 type="button"
                 onClick={() => setActiveModule(item.key)}
-                className={`flex min-h-[40px] w-full items-center gap-3 rounded-lg px-3 py-2 text-sm font-medium transition-colors whitespace-nowrap ${
+                className={`flex min-h-[40px] w-full items-center gap-3 rounded-xl px-3.5 py-2 text-sm font-medium transition-colors whitespace-nowrap ${
                   active
-                    ? 'bg-teal-50 text-teal-800 dark:bg-teal-950/60 dark:text-teal-300'
-                    : 'text-slate-600 hover:bg-slate-100 hover:text-slate-900 dark:text-slate-300 dark:hover:bg-slate-800 dark:hover:text-white'
+                    ? 'bg-teal-700 text-white shadow-sm shadow-teal-700/20 dark:bg-teal-600 dark:text-white'
+                    : 'text-slate-600 hover:bg-slate-100 hover:text-slate-900 dark:text-slate-300 dark:hover:bg-slate-800/80 dark:hover:text-white'
                 }`}
               >
                 <Icon className="h-4 w-4 shrink-0" />
@@ -107,20 +117,21 @@ export const Layout: React.FC<{
           })}
         </nav>
 
-        <div className="border-t border-slate-200 p-3 dark:border-slate-800">
+        <div className="space-y-2 border-t border-slate-200/80 p-3 dark:border-slate-800">
+          <PWAInstallButton variant="sidebar" />
           <button
             type="button"
             onClick={() => setActiveModule('help')}
-            className={`flex min-h-[40px] w-full items-center gap-3 rounded-lg px-3 py-2 text-sm font-medium transition-colors whitespace-nowrap ${
+            className={`flex min-h-[40px] w-full items-center gap-3 rounded-xl px-3.5 py-2 text-sm font-medium transition-colors whitespace-nowrap ${
               activeModule === 'help'
-                ? 'bg-teal-50 text-teal-800 dark:bg-teal-950/60 dark:text-teal-300'
-                : 'text-slate-600 hover:bg-slate-100 hover:text-slate-900 dark:text-slate-300 dark:hover:bg-slate-800 dark:hover:text-white'
+                ? 'bg-teal-700 text-white dark:bg-teal-600'
+                : 'text-slate-600 hover:bg-slate-100 hover:text-slate-900 dark:text-slate-300 dark:hover:bg-slate-800/80 dark:hover:text-white'
             }`}
           >
             <HelpCircle className="h-4 w-4 shrink-0" />
             <span>{MODULE_LABELS.help[lang]}</span>
           </button>
-          <div className="mt-2 px-3 text-xs text-slate-500 dark:text-slate-400 truncate">
+          <div className="px-3.5 text-xs text-slate-500 dark:text-slate-400 truncate">
             {profile.household_name} · IDR
           </div>
         </div>
@@ -133,15 +144,15 @@ export const Layout: React.FC<{
             className="fixed inset-0 bg-slate-950/60 backdrop-blur-xs"
             onClick={() => setMobileMenuOpen(false)}
           />
-          <aside className="relative z-10 flex w-72 max-w-[85vw] flex-col bg-white shadow-2xl dark:bg-slate-900">
-            <div className="flex h-14 items-center justify-between border-b border-slate-200 px-4 dark:border-slate-800">
+          <aside className="relative z-10 flex w-72 max-w-[85vw] flex-col rounded-r-3xl bg-white shadow-2xl dark:bg-slate-900">
+            <div className="flex h-14 items-center justify-between border-b border-slate-200/80 px-5 dark:border-slate-800">
               <span className="font-display text-sm font-bold text-slate-900 dark:text-white">
                 Personal Finance Manager
               </span>
               <button
                 type="button"
                 onClick={() => setMobileMenuOpen(false)}
-                className="flex h-10 w-10 items-center justify-center rounded-lg text-slate-500 hover:bg-slate-100 dark:hover:bg-slate-800"
+                className="flex h-11 w-11 items-center justify-center rounded-full text-slate-500 hover:bg-slate-100 dark:hover:bg-slate-800"
                 aria-label="Close menu"
               >
                 <X className="h-5 w-5" />
@@ -159,9 +170,9 @@ export const Layout: React.FC<{
                       setActiveModule(item.key);
                       setMobileMenuOpen(false);
                     }}
-                    className={`flex min-h-[44px] w-full items-center gap-3 rounded-lg px-3 py-2.5 text-sm font-medium transition-colors ${
+                    className={`flex min-h-[44px] w-full items-center gap-3 rounded-xl px-3.5 py-2.5 text-sm font-medium transition-colors ${
                       active
-                        ? 'bg-teal-50 text-teal-800 dark:bg-teal-950/60 dark:text-teal-300'
+                        ? 'bg-teal-700 text-white dark:bg-teal-600'
                         : 'text-slate-700 hover:bg-slate-100 dark:text-slate-300 dark:hover:bg-slate-800'
                     }`}
                   >
@@ -171,32 +182,27 @@ export const Layout: React.FC<{
                 );
               })}
             </nav>
+            <div className="space-y-2 border-t border-slate-200/80 p-3 dark:border-slate-800">
+              <PWAInstallButton variant="sidebar" />
+            </div>
           </aside>
         </div>
       )}
 
       {/* Main Content Area */}
       <div className="flex min-h-screen flex-col lg:pl-64">
-        <header className="no-print sticky top-0 z-20 flex h-16 items-center justify-between gap-4 border-b border-slate-200 bg-white/95 px-4 backdrop-blur-xs dark:border-slate-800 dark:bg-slate-900/95 sm:px-6">
-          <div className="flex items-center gap-3 min-w-0">
-            <button
-              type="button"
-              onClick={() => setMobileMenuOpen(true)}
-              className="flex h-11 w-11 items-center justify-center rounded-lg border border-slate-200 text-slate-600 hover:bg-slate-100 dark:border-slate-700 dark:text-slate-300 dark:hover:bg-slate-800 lg:hidden"
-              aria-label="Open menu"
-            >
-              <Menu className="h-5 w-5" />
-            </button>
-            <h1 className="font-display truncate text-base font-bold text-slate-900 dark:text-white sm:text-lg">
+        <header className="no-print sticky top-0 z-20 flex h-14 items-center justify-between gap-3 border-b border-slate-200/80 bg-white/85 px-4 backdrop-blur-md dark:border-slate-800/80 dark:bg-slate-900/85 sm:h-16 sm:px-6">
+          <div className="flex items-center gap-2.5 min-w-0">
+            <h1 className="font-display truncate text-base font-bold tracking-tight text-slate-900 dark:text-white sm:text-lg">
               {MODULE_LABELS[activeModule][lang]}
             </h1>
           </div>
 
-          <div className="flex items-center gap-2 shrink-0">
+          <div className="flex items-center gap-1.5 sm:gap-2 shrink-0">
             <button
               type="button"
               onClick={() => setSearchOpen(true)}
-              className="flex h-10 items-center gap-2 rounded-lg border border-slate-200 px-3 text-sm text-slate-500 hover:bg-slate-50 dark:border-slate-700 dark:text-slate-300 dark:hover:bg-slate-800"
+              className="flex h-10 min-w-[40px] items-center justify-center gap-2 rounded-xl border border-slate-200/90 bg-white/70 px-2.5 text-sm text-slate-600 transition-colors hover:bg-slate-100 dark:border-slate-700 dark:bg-slate-800/70 dark:text-slate-300 dark:hover:bg-slate-800 sm:px-3"
               title={t('search', lang)}
             >
               <Search className="h-4 w-4" />
@@ -206,7 +212,7 @@ export const Layout: React.FC<{
             <button
               type="button"
               onClick={toggleHideBalances}
-              className="flex h-10 w-10 items-center justify-center rounded-lg border border-slate-200 text-slate-600 hover:bg-slate-50 dark:border-slate-700 dark:text-slate-300 dark:hover:bg-slate-800"
+              className="flex h-10 w-10 items-center justify-center rounded-xl border border-slate-200/90 bg-white/70 text-slate-600 transition-colors hover:bg-slate-100 dark:border-slate-700 dark:bg-slate-800/70 dark:text-slate-300 dark:hover:bg-slate-800"
               title={profile.hide_balances ? t('showBalances', lang) : t('hideBalances', lang)}
               aria-label={profile.hide_balances ? t('showBalances', lang) : t('hideBalances', lang)}
             >
@@ -216,7 +222,7 @@ export const Layout: React.FC<{
             <button
               type="button"
               onClick={() => setLanguage(lang === 'id' ? 'en' : 'id')}
-              className="flex h-10 items-center justify-center rounded-lg border border-slate-200 px-2.5 font-mono text-xs font-semibold text-slate-700 hover:bg-slate-50 dark:border-slate-700 dark:text-slate-200 dark:hover:bg-slate-800 whitespace-nowrap"
+              className="flex h-10 items-center justify-center rounded-xl border border-slate-200/90 bg-white/70 px-2.5 font-mono text-xs font-semibold text-slate-700 transition-colors hover:bg-slate-100 dark:border-slate-700 dark:bg-slate-800/70 dark:text-slate-200 dark:hover:bg-slate-800 whitespace-nowrap"
               title="Bahasa / Language"
             >
               {lang.toUpperCase()}
@@ -225,18 +231,31 @@ export const Layout: React.FC<{
             <button
               type="button"
               onClick={cycleTheme}
-              className="flex h-10 w-10 items-center justify-center rounded-lg border border-slate-200 text-slate-600 hover:bg-slate-50 dark:border-slate-700 dark:text-slate-300 dark:hover:bg-slate-800"
+              className="flex h-10 w-10 items-center justify-center rounded-xl border border-slate-200/90 bg-white/70 text-slate-600 transition-colors hover:bg-slate-100 dark:border-slate-700 dark:bg-slate-800/70 dark:text-slate-300 dark:hover:bg-slate-800"
               title={`Theme: ${theme}`}
               aria-label={`Theme: ${theme}`}
             >
               <ThemeIcon className="h-4 w-4" />
             </button>
 
-            {profile.pin_enabled && profile.pin_hash && (
+            {profile.gas_webapp_url && (
+              <button
+                type="button"
+                disabled={syncStatus === 'syncing'}
+                onClick={() => void syncPushToGas(false)}
+                className="hidden h-10 w-10 items-center justify-center rounded-xl border border-slate-200/90 bg-white/70 text-slate-600 transition-colors hover:bg-slate-100 disabled:opacity-50 dark:border-slate-700 dark:bg-slate-800/70 dark:text-slate-300 dark:hover:bg-slate-800 sm:flex"
+                title={lang === 'id' ? 'Sync ke Cloud Apps Script' : 'Sync to Apps Script Cloud'}
+                aria-label={lang === 'id' ? 'Sync ke Cloud Apps Script' : 'Sync to Apps Script Cloud'}
+              >
+                <CloudUpload className={`h-4 w-4 ${syncStatus === 'syncing' ? 'animate-bounce' : ''}`} />
+              </button>
+            )}
+
+            {hasSecurityLock && (
               <button
                 type="button"
                 onClick={lockNow}
-                className="flex h-10 w-10 items-center justify-center rounded-lg border border-slate-200 text-slate-600 hover:bg-slate-50 dark:border-slate-700 dark:text-slate-300 dark:hover:bg-slate-800"
+                className="flex h-10 w-10 items-center justify-center rounded-xl border border-slate-200/90 bg-white/70 text-slate-600 transition-colors hover:bg-slate-100 dark:border-slate-700 dark:bg-slate-800/70 dark:text-slate-300 dark:hover:bg-slate-800"
                 title="Lock App"
                 aria-label="Lock App"
               >
@@ -247,28 +266,27 @@ export const Layout: React.FC<{
             <button
               type="button"
               onClick={onQuickAddTransaction}
-              className="flex h-10 items-center gap-1.5 rounded-lg bg-teal-700 px-3.5 text-sm font-semibold text-white transition-colors hover:bg-teal-800 dark:bg-teal-600 dark:hover:bg-teal-500 whitespace-nowrap shrink-0"
+              className="hidden h-10 items-center gap-1.5 rounded-xl bg-teal-700 px-3.5 text-sm font-semibold text-white shadow-sm shadow-teal-700/20 transition-colors hover:bg-teal-800 dark:bg-teal-600 dark:hover:bg-teal-500 sm:flex whitespace-nowrap shrink-0"
             >
               <Plus className="h-4 w-4" />
-              <span className="hidden sm:inline">{t('quickAddTx', lang)}</span>
+              <span>{t('quickAddTx', lang)}</span>
             </button>
           </div>
         </header>
 
-        <main className="mx-auto w-full max-w-7xl flex-1 p-4 pb-24 sm:p-6 lg:pb-8">{children}</main>
+        <OfflineIndicator />
+
+        <main className="mx-auto w-full max-w-7xl flex-1 p-4 pb-28 sm:p-6 lg:pb-10">{children}</main>
       </div>
 
-      {/* Mobile Bottom Quick Nav (compact <= 64px height to respect mobile sticky cap) */}
+      {/* Floating Rounded Mobile Bottom Dock */}
       <nav
         aria-label="Mobile Quick Navigation"
-        className="no-print fixed inset-x-0 bottom-0 z-20 grid h-16 grid-cols-5 border-t border-slate-200 bg-white/95 backdrop-blur-xs dark:border-slate-800 dark:bg-slate-900/95 lg:hidden"
+        className="no-print fixed inset-x-3 bottom-3 z-30 mx-auto flex h-14 max-w-md items-center justify-between rounded-full border border-slate-200/90 bg-white/90 px-2 shadow-xl shadow-slate-900/10 backdrop-blur-md dark:border-slate-700/80 dark:bg-slate-900/90 dark:shadow-black/50 lg:hidden"
       >
         {[
           { key: 'dashboard' as ModuleKey, icon: LayoutDashboard, label: 'Home' },
           { key: 'transactions' as ModuleKey, icon: ArrowLeftRight, label: lang === 'id' ? 'Transaksi' : 'Tx' },
-          { key: 'accounts' as ModuleKey, icon: Wallet, label: lang === 'id' ? 'Rekening' : 'Accounts' },
-          { key: 'budgets' as ModuleKey, icon: PieChart, label: lang === 'id' ? 'Anggaran' : 'Budget' },
-          { key: 'reports' as ModuleKey, icon: FileBarChart2, label: lang === 'id' ? 'Laporan' : 'Reports' },
         ].map((tab) => {
           const Icon = tab.icon;
           const active = activeModule === tab.key;
@@ -277,22 +295,68 @@ export const Layout: React.FC<{
               key={tab.key}
               type="button"
               onClick={() => setActiveModule(tab.key)}
-              className={`flex flex-col items-center justify-center gap-1 text-[11px] font-medium ${
-                active ? 'text-teal-700 dark:text-teal-400' : 'text-slate-500 dark:text-slate-400'
+              className={`flex min-h-[44px] flex-1 flex-col items-center justify-center gap-0.5 rounded-full px-2 text-[10px] font-semibold transition-all duration-150 ${
+                active
+                  ? 'bg-teal-50 text-teal-800 dark:bg-teal-950/70 dark:text-teal-300'
+                  : 'text-slate-500 hover:text-slate-900 dark:text-slate-400 dark:hover:text-slate-100'
               }`}
             >
-              <Icon className="h-5 w-5" />
+              <Icon className="h-4 w-4" />
               <span>{tab.label}</span>
             </button>
           );
         })}
+
+        <button
+          type="button"
+          onClick={onQuickAddTransaction}
+          aria-label={t('quickAddTx', lang)}
+          className="mx-1 flex h-11 w-11 shrink-0 items-center justify-center rounded-full bg-teal-700 text-white shadow-md shadow-teal-700/30 transition-transform duration-150 active:scale-95 dark:bg-teal-600"
+        >
+          <Plus className="h-5 w-5" />
+        </button>
+
+        {[
+          { key: 'accounts' as ModuleKey, icon: Wallet, label: lang === 'id' ? 'Rekening' : 'Accounts' },
+        ].map((tab) => {
+          const Icon = tab.icon;
+          const active = activeModule === tab.key;
+          return (
+            <button
+              key={tab.key}
+              type="button"
+              onClick={() => setActiveModule(tab.key)}
+              className={`flex min-h-[44px] flex-1 flex-col items-center justify-center gap-0.5 rounded-full px-2 text-[10px] font-semibold transition-all duration-150 ${
+                active
+                  ? 'bg-teal-50 text-teal-800 dark:bg-teal-950/70 dark:text-teal-300'
+                  : 'text-slate-500 hover:text-slate-900 dark:text-slate-400 dark:hover:text-slate-100'
+              }`}
+            >
+              <Icon className="h-4 w-4" />
+              <span>{tab.label}</span>
+            </button>
+          );
+        })}
+
+        <button
+          type="button"
+          onClick={() => setMobileMenuOpen(true)}
+          className={`flex min-h-[44px] flex-1 flex-col items-center justify-center gap-0.5 rounded-full px-2 text-[10px] font-semibold transition-all duration-150 ${
+            mobileMenuOpen
+              ? 'bg-teal-50 text-teal-800 dark:bg-teal-950/70 dark:text-teal-300'
+              : 'text-slate-500 hover:text-slate-900 dark:text-slate-400 dark:hover:text-slate-100'
+          }`}
+        >
+          <Menu className="h-4 w-4" />
+          <span>Menu</span>
+        </button>
       </nav>
 
       {/* Toast Notification */}
       {toast && (
         <div
           role="status"
-          className={`no-print fixed bottom-20 right-4 z-50 rounded-lg border px-4 py-3 text-sm font-medium shadow-lg lg:bottom-6 ${
+          className={`no-print fixed bottom-24 right-4 z-50 rounded-xl border px-4 py-3 text-sm font-medium shadow-lg lg:bottom-6 ${
             toast.type === 'error'
               ? 'border-rose-200 bg-rose-50 text-rose-800 dark:border-rose-800 dark:bg-rose-950 dark:text-rose-200'
               : toast.type === 'info'

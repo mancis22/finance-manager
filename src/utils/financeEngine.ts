@@ -254,6 +254,21 @@ export function detectDuplicateTransaction(
   );
 }
 
+function diffCalendarDays(fromIsoDate: string, toIsoDate: string): number {
+  const [fy, fm, fd] = fromIsoDate.split('-').map(Number);
+  const [ty, tm, td] = toIsoDate.split('-').map(Number);
+  if (!fy || !fm || !fd || !ty || !tm || !td) return 999;
+  const fromUtc = Date.UTC(fy, fm - 1, fd);
+  const toUtc = Date.UTC(ty, tm - 1, td);
+  return Math.round((toUtc - fromUtc) / 86_400_000);
+}
+
+function formatDayCountdownLabel(diffDays: number): string {
+  if (diffDays < 0) return `Terlambat ${Math.abs(diffDays)} hari`;
+  if (diffDays === 0) return 'Hari Ini';
+  return `H-${diffDays}`;
+}
+
 export function buildLiveSystemAlerts(db: FinanceDatabase): AppNotification[] {
   const alerts: AppNotification[] = [];
   const today = todayJakartaIsoDate();
@@ -286,39 +301,92 @@ export function buildLiveSystemAlerts(db: FinanceDatabase): AppNotification[] {
     }
   }
 
-  // Debt due within 7 days or overdue
+  // H-3 & Overdue Recurring Bills
+  for (const rec of db.RecurringTransactions) {
+    if (rec.status !== 'active') continue;
+    const diff = diffCalendarDays(today, rec.next_due_date);
+    if (diff <= 3) {
+      const badge = formatDayCountdownLabel(diff);
+      alerts.push({
+        id: `auto-rec-${rec.id}`,
+        created_at: today,
+        updated_at: today,
+        status: 'active',
+        title: `[${badge}] Tagihan Berulang: ${rec.title}`,
+        message: `Jatuh tempo ${rec.next_due_date.split('-').reverse().join('/')} · Nominal Rp ${rec.amount.toLocaleString('id-ID')}`,
+        category: 'bill',
+        severity: diff <= 0 ? 'critical' : 'warning',
+        is_read: false,
+        target_module: 'planning',
+      });
+    }
+  }
+
+  // H-3 & Overdue Debts
   for (const d of db.Debts) {
     if (d.status === 'paid') continue;
     const { remaining } = computeDebtRemaining(db, d);
     if (remaining <= 0) continue;
-    if (d.due_date <= today) {
+    const diff = diffCalendarDays(today, d.due_date);
+    if (diff <= 3) {
+      const badge = formatDayCountdownLabel(diff);
       alerts.push({
         id: `auto-debt-${d.id}`,
         created_at: today,
         updated_at: today,
         status: 'active',
-        title: `Utang Jatuh Tempo: ${d.title}`,
-        message: `Pemberi pinjaman ${d.lender_name} · Sisa Rp ${remaining.toLocaleString('id-ID')}`,
+        title: `[${badge}] Utang: ${d.title}`,
+        message: `${d.lender_name} · Jatuh tempo ${d.due_date.split('-').reverse().join('/')} · Sisa Rp ${remaining.toLocaleString('id-ID')}`,
         category: 'debt',
-        severity: 'critical',
+        severity: diff <= 0 ? 'critical' : 'warning',
         is_read: false,
         target_module: 'debts',
       });
     }
   }
 
-  // Upcoming events within 5 days
-  const upcomingBills = db.FinancialEvents.filter((ev) => ev.status === 'pending' && ev.date >= today).slice(0, 3);
+  // H-3 & Overdue Receivables
+  for (const r of db.Receivables) {
+    if (r.status === 'paid') continue;
+    const { remaining } = computeReceivableRemaining(db, r);
+    if (remaining <= 0) continue;
+    const diff = diffCalendarDays(today, r.due_date);
+    if (diff <= 3) {
+      const badge = formatDayCountdownLabel(diff);
+      alerts.push({
+        id: `auto-recv-${r.id}`,
+        created_at: today,
+        updated_at: today,
+        status: 'active',
+        title: `[${badge}] Piutang: ${r.title}`,
+        message: `Dari ${r.borrower_name} · Target ${r.due_date.split('-').reverse().join('/')} · Sisa Rp ${remaining.toLocaleString('id-ID')}`,
+        category: 'debt',
+        severity: diff <= 0 ? 'warning' : 'info',
+        is_read: false,
+        target_module: 'debts',
+      });
+    }
+  }
+
+  // H-3 & Upcoming Calendar Events
+  const upcomingBills = db.FinancialEvents.filter((ev) => {
+    if (ev.status !== 'pending') return false;
+    const diff = diffCalendarDays(today, ev.date);
+    return diff <= 5;
+  }).slice(0, 4);
+
   for (const ev of upcomingBills) {
+    const diff = diffCalendarDays(today, ev.date);
+    const badge = formatDayCountdownLabel(diff);
     alerts.push({
       id: `auto-ev-${ev.id}`,
       created_at: today,
       updated_at: today,
       status: 'active',
-      title: `Agenda Keuangan: ${ev.title}`,
-      message: `Jadwal ${ev.date.split('-').reverse().join('/')}`,
+      title: `[${badge}] Agenda: ${ev.title}`,
+      message: `Jadwal ${ev.date.split('-').reverse().join('/')}${ev.amount ? ` · Rp ${ev.amount.toLocaleString('id-ID')}` : ''}`,
       category: 'bill',
-      severity: 'info',
+      severity: diff <= 0 ? 'warning' : 'info',
       is_read: false,
       target_module: 'calendar',
     });
@@ -327,7 +395,51 @@ export function buildLiveSystemAlerts(db: FinanceDatabase): AppNotification[] {
   return [...alerts, ...db.Notifications.filter((n) => n.status === 'active')];
 }
 
+const H3_NOTIFY_DATE_KEY = 'pfm_h3_notified_date';
+
+export function dispatchH3BrowserNotifications(alerts: AppNotification[], enabled: boolean): number {
+  if (!enabled || typeof window === 'undefined' || typeof Notification === 'undefined') return 0;
+  if (Notification.permission !== 'granted') return 0;
+
+  const today = todayJakartaIsoDate();
+  try {
+    if (localStorage.getItem(H3_NOTIFY_DATE_KEY) === today) {
+      return 0;
+    }
+  } catch {
+    // ignore storage errors
+  }
+
+  const dueAlerts = alerts.filter(
+    (a) =>
+      a.id.startsWith('auto-rec-') ||
+      a.id.startsWith('auto-debt-') ||
+      a.id.startsWith('auto-recv-') ||
+      a.id.startsWith('auto-ev-')
+  );
+
+  if (dueAlerts.length === 0) return 0;
+
+  try {
+    const preview = dueAlerts
+      .slice(0, 3)
+      .map((a) => `• ${a.title}`)
+      .join('\n');
+    const suffix = dueAlerts.length > 3 ? `\n+${dueAlerts.length - 3} pengingat lainnya` : '';
+    new Notification(`Pengingat Keuangan (${dueAlerts.length})`, {
+      body: `${preview}${suffix}`,
+      icon: '/pwa-192x192.png',
+      tag: `pfm-h3-${today}`,
+    });
+    localStorage.setItem(H3_NOTIFY_DATE_KEY, today);
+    return dueAlerts.length;
+  } catch {
+    return 0;
+  }
+}
+
 export function getAccountLabel(acc: Account | undefined): string {
   if (!acc) return '-';
   return acc.institution ? `${acc.name} (${acc.institution})` : acc.name;
 }
+

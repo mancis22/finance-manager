@@ -1,9 +1,12 @@
-import React, { useState } from 'react';
-import { Code2, Download, RefreshCw, Shield, Upload } from 'lucide-react';
+import React, { useEffect, useState } from 'react';
+import { Bell, CloudDownload, CloudUpload, Code2, Download, Fingerprint, RefreshCw, Shield, Smartphone, Upload } from 'lucide-react';
 import { useFinance } from '../context/FinanceContext';
-import { BudgetRuleBucket, CategoryType, LanguageCode, ThemeMode } from '../types/finance';
+import { BudgetRuleBucket, CategoryType, FinanceDatabase, LanguageCode, ThemeMode } from '../types/finance';
 import { formatDateDDMMYYYY, hashPinSimple, todayJakartaIsoDate } from '../utils/formatters';
 import { ConfirmModal } from '../components/ConfirmModal';
+import { PWAInstallButton } from '../components/PWAInstallButton';
+import { isPlatformAuthenticatorAvailable, isWebAuthnSupported, registerBiometricCredential } from '../utils/webauthn';
+import { buildLiveSystemAlerts } from '../utils/financeEngine';
 
 const GAS_STAGE_4_TO_7_CODE = `// =========================================================================
 // PERSONAL FINANCE MANAGER — MODULAR GOOGLE APPS SCRIPT (TAHAP 4 s.d. 7)
@@ -123,6 +126,67 @@ var ReportAndBackupService = {
 };
 
 /**
+ * TAHAP 5B: CLOUD SYNC SNAPSHOT (PUSH & PULL DUA ARAH VIA GOOGLE DRIVE)
+ */
+var CloudSyncService = {
+  SNAPSHOT_FILENAME: 'PFM_Cloud_Snapshot.json',
+
+  _getTargetFolder: function() {
+    var props = PropertiesService.getScriptProperties();
+    var rootId = props.getProperty('ROOT_FOLDER_ID');
+    if (rootId) {
+      try { return DriveApp.getFolderById(rootId); } catch (e) {}
+    }
+    var folders = DriveApp.getFoldersByName('Personal Finance Manager');
+    var folder = folders.hasNext() ? folders.next() : DriveApp.createFolder('Personal Finance Manager');
+    props.setProperty('ROOT_FOLDER_ID', folder.getId());
+    return folder;
+  },
+
+  pushSnapshot: function(payload) {
+    var lock = LockService.getScriptLock();
+    lock.waitLock(15000);
+    try {
+      var folder = this._getTargetFolder();
+      var snapshot = payload.snapshot;
+      if (!snapshot || !snapshot.Transactions) {
+        throw new Error('Payload snapshot tidak valid.');
+      }
+      var wrapped = {
+        schema_version: payload.schema_version || '2.0.0',
+        synced_at: Utilities.formatDate(new Date(), 'Asia/Jakarta', "yyyy-MM-dd'T'HH:mm:ss'+07:00'"),
+        snapshot: snapshot
+      };
+      var content = JSON.stringify(wrapped);
+      var files = folder.getFilesByName(this.SNAPSHOT_FILENAME);
+      if (files.hasNext()) {
+        files.next().setContent(content);
+      } else {
+        folder.createFile(this.SNAPSHOT_FILENAME, content, MimeType.PLAIN_TEXT);
+      }
+      return { ok: true, synced_at: wrapped.synced_at, tx_count: snapshot.Transactions.length };
+    } finally {
+      lock.releaseLock();
+    }
+  },
+
+  pullSnapshot: function() {
+    var folder = this._getTargetFolder();
+    var files = folder.getFilesByName(this.SNAPSHOT_FILENAME);
+    if (!files.hasNext()) {
+      return { ok: true, snapshot: null, message: 'Belum ada snapshot cloud tersimpan.' };
+    }
+    var raw = files.next().getBlob().getDataAsString();
+    var parsed = JSON.parse(raw);
+    return {
+      ok: true,
+      synced_at: parsed.synced_at || null,
+      snapshot: parsed.snapshot || null
+    };
+  }
+};
+
+/**
  * TAHAP 7: ENDPOINT WEB APP + PENGUJIAN INTEGRITAS
  */
 function doGet(e) {
@@ -132,8 +196,18 @@ function doGet(e) {
       ok: true,
       app: 'Personal Finance Manager GAS Backend',
       schemaVersion: PropertiesService.getScriptProperties().getProperty('DATABASE_SCHEMA_VERSION') || '2.0.0',
-      timezone: 'Asia/Jakarta'
+      timezone: 'Asia/Jakarta',
+      syncSupported: true
     })).setMimeType(ContentService.MimeType.JSON);
+  }
+  if (action === 'sync_pull') {
+    try {
+      return ContentService.createTextOutput(JSON.stringify(CloudSyncService.pullSnapshot()))
+        .setMimeType(ContentService.MimeType.JSON);
+    } catch (err) {
+      return ContentService.createTextOutput(JSON.stringify({ ok: false, error: err.message }))
+        .setMimeType(ContentService.MimeType.JSON);
+    }
   }
   return HtmlService.createTemplateFromFile('frontend/Index').evaluate()
     .setTitle('Personal Finance Manager')
@@ -143,6 +217,10 @@ function doGet(e) {
 function doPost(e) {
   try {
     var body = JSON.parse((e && e.postData && e.postData.contents) || '{}');
+    if (body.action === 'sync_push') {
+      return ContentService.createTextOutput(JSON.stringify(CloudSyncService.pushSnapshot(body)))
+        .setMimeType(ContentService.MimeType.JSON);
+    }
     if (body.action === 'backup') {
       return ContentService.createTextOutput(JSON.stringify(ReportAndBackupService.runManualBackupToDrive('manual')))
         .setMimeType(ContentService.MimeType.JSON);
@@ -167,6 +245,10 @@ export const SettingsModule: React.FC = () => {
     createBackupSnapshot,
     restoreDatabaseFromJson,
     resetDemoDatabase,
+    syncStatus,
+    syncPushToGas,
+    syncPullFromGas,
+    applyPulledDatabase,
     showToast,
   } = useFinance();
 
@@ -175,10 +257,18 @@ export const SettingsModule: React.FC = () => {
   const [gasUrl, setGasUrl] = useState(profile.gas_webapp_url);
   const [gasTestOutput, setGasTestOutput] = useState<string | null>(null);
   const [gasTesting, setGasTesting] = useState(false);
+  const [pendingPull, setPendingPull] = useState<{ snapshot: FinanceDatabase; syncedAt?: string } | null>(null);
 
-  // PIN management
+  // PIN & Biometrics management
   const [newPin, setNewPin] = useState('');
   const [autoLockMin, setAutoLockMin] = useState(String(profile.auto_lock_minutes || 5));
+  const [biometricAvailable, setBiometricAvailable] = useState(false);
+  const [biometricLoading, setBiometricLoading] = useState(false);
+
+  // Notification permission state
+  const [notifPermission, setNotifPermission] = useState<NotificationPermission>(() =>
+    typeof window !== 'undefined' && typeof Notification !== 'undefined' ? Notification.permission : 'default'
+  );
 
   // New Category
   const [catName, setCatName] = useState('');
@@ -190,6 +280,10 @@ export const SettingsModule: React.FC = () => {
   const [pendingRestoreJson, setPendingRestoreJson] = useState<string | null>(null);
   const [resetOpen, setResetOpen] = useState(false);
   const [showGasCode, setShowGasCode] = useState(false);
+
+  useEffect(() => {
+    void isPlatformAuthenticatorAvailable().then((ok) => setBiometricAvailable(ok || isWebAuthnSupported()));
+  }, []);
 
   function handleDownloadBackup() {
     const json = createBackupSnapshot('manual', 'Backup manual JSON oleh pemilik');
@@ -225,6 +319,98 @@ export const SettingsModule: React.FC = () => {
       setGasTestOutput(err instanceof Error ? err.message : 'Gagal menghubungi endpoint');
     } finally {
       setGasTesting(false);
+    }
+  }
+
+  async function handleEnableBiometric() {
+    setBiometricLoading(true);
+    try {
+      const credentialId = await registerBiometricCredential(profile.owner_name);
+      updateProfile(
+        {
+          biometric_enabled: true,
+          biometric_credential_id: credentialId,
+          auto_lock_minutes: Math.max(1, Number(autoLockMin) || 5),
+        },
+        'Aktifkan biometrik perangkat (WebAuthn)'
+      );
+      showToast('Biometrik perangkat berhasil didaftarkan');
+    } catch (err: unknown) {
+      showToast(
+        err instanceof Error ? err.message : 'Perangkat atau iframe saat ini tidak mengizinkan WebAuthn.',
+        'error'
+      );
+    } finally {
+      setBiometricLoading(false);
+    }
+  }
+
+  async function handleToggleH3Notifications() {
+    if (profile.h3_notifications_enabled) {
+      updateProfile({ h3_notifications_enabled: false }, 'Nonaktifkan notifikasi browser H-3');
+      showToast('Notifikasi browser H-3 dinonaktifkan', 'info');
+      return;
+    }
+    if (typeof Notification === 'undefined') {
+      showToast('Browser Anda belum mendukung Web Notification API.', 'error');
+      return;
+    }
+    const perm = await Notification.requestPermission();
+    setNotifPermission(perm);
+    if (perm === 'granted') {
+      updateProfile({ h3_notifications_enabled: true }, 'Aktifkan notifikasi browser jatuh tempo H-3');
+      showToast('Notifikasi pengingat H-3 diaktifkan');
+    } else {
+      showToast('Izin notifikasi browser ditolak. Aktifkan izin melalui pengaturan browser.', 'error');
+    }
+  }
+
+  function handleTestH3Notification() {
+    if (typeof Notification === 'undefined' || Notification.permission !== 'granted') {
+      showToast('Aktifkan izin notifikasi browser terlebih dahulu.', 'error');
+      return;
+    }
+    const alerts = buildLiveSystemAlerts(db).filter(
+      (a) =>
+        a.id.startsWith('auto-rec-') ||
+        a.id.startsWith('auto-debt-') ||
+        a.id.startsWith('auto-recv-') ||
+        a.id.startsWith('auto-ev-')
+    );
+    const bodyText =
+      alerts.length > 0
+        ? alerts
+            .slice(0, 3)
+            .map((a) => `• ${a.title}`)
+            .join('\n')
+        : 'Tidak ada tagihan atau utang jatuh tempo dalam 3 hari ke depan.';
+    new Notification(`Pengingat Keuangan H-3 (${alerts.length})`, {
+      body: bodyText,
+      icon: '/pwa-192x192.png',
+    });
+    showToast('Notifikasi uji coba dikirim ke perangkat');
+  }
+
+  async function handlePushCloud() {
+    const targetUrl = gasUrl.trim();
+    if (targetUrl !== profile.gas_webapp_url) {
+      updateProfile({ gas_webapp_url: targetUrl });
+    }
+    const res = await syncPushToGas(false);
+    setGasTestOutput(JSON.stringify(res, null, 2));
+  }
+
+  async function handlePullCloud() {
+    const targetUrl = gasUrl.trim();
+    if (targetUrl !== profile.gas_webapp_url) {
+      updateProfile({ gas_webapp_url: targetUrl });
+    }
+    const res = await syncPullFromGas();
+    if (res.ok && res.snapshot) {
+      setPendingPull({ snapshot: res.snapshot, syncedAt: res.syncedAt });
+    } else {
+      setGasTestOutput(res.error || 'Gagal menarik snapshot cloud.');
+      showToast(res.error || 'Gagal menarik data cloud', 'error');
     }
   }
 
@@ -291,16 +477,16 @@ export const SettingsModule: React.FC = () => {
           </div>
         </div>
 
-        {/* Security & PIN */}
-        <div className="rounded-xl border border-slate-200 bg-white p-5 dark:border-slate-800 dark:bg-slate-900">
+        {/* Security, PIN & Biometrics + H-3 Notifications + PWA */}
+        <div className="space-y-4 rounded-xl border border-slate-200 bg-white p-5 dark:border-slate-800 dark:bg-slate-900">
           <div className="flex items-center gap-2">
             <Shield className="h-4 w-4 text-teal-600" />
-            <h3 className="font-display text-sm font-semibold">Keamanan & Pengunci Tampilan</h3>
+            <h3 className="font-display text-sm font-semibold">Keamanan, Biometrik & Pengingat</h3>
           </div>
-          <p className="mt-1 text-xs text-slate-500">
-            PIN merupakan pengunci tampilan lokal di perangkat dan tidak menggantikan autentikasi pemilik.
+          <p className="text-xs text-slate-500">
+            PIN dan biometrik perangkat (Sidik Jari / Face ID) mengunci akses tampilan di perangkat ini.
           </p>
-          <div className="mt-4 space-y-3 text-sm">
+          <div className="space-y-3 text-sm">
             <div className="flex items-center justify-between">
               <span>Status PIN Aplikasi</span>
               <span className="font-mono text-xs font-semibold">
@@ -361,6 +547,100 @@ export const SettingsModule: React.FC = () => {
                   Nonaktifkan PIN
                 </button>
               )}
+            </div>
+
+            {/* Biometric Lock */}
+            <div className="border-t border-slate-100 pt-3 dark:border-slate-800">
+              <div className="flex items-center justify-between">
+                <div className="flex items-center gap-2">
+                  <Fingerprint className="h-4 w-4 text-teal-600" />
+                  <span className="text-xs font-semibold">Biometrik Perangkat (WebAuthn)</span>
+                </div>
+                <span className="font-mono text-xs font-semibold">
+                  {profile.biometric_enabled && profile.biometric_credential_id ? 'Terdaftar' : 'Nonaktif'}
+                </span>
+              </div>
+              <div className="mt-2 flex flex-wrap gap-2">
+                <button
+                  type="button"
+                  disabled={biometricLoading || !biometricAvailable}
+                  onClick={handleEnableBiometric}
+                  className="rounded-lg border border-teal-700/40 bg-teal-50 px-3.5 py-2 text-xs font-semibold text-teal-800 hover:bg-teal-100 disabled:opacity-50 dark:bg-teal-950/60 dark:text-teal-300"
+                >
+                  {biometricLoading
+                    ? 'Memverifikasi...'
+                    : profile.biometric_enabled
+                    ? 'Daftar Ulang Biometrik'
+                    : 'Aktifkan Sidik Jari / Face ID'}
+                </button>
+                {profile.biometric_enabled && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      updateProfile(
+                        { biometric_enabled: false, biometric_credential_id: '' },
+                        'Nonaktifkan biometrik perangkat'
+                      );
+                      showToast('Biometrik dinonaktifkan');
+                    }}
+                    className="rounded-lg border border-slate-200 px-3.5 py-2 text-xs font-medium dark:border-slate-700"
+                  >
+                    Hapus Biometrik
+                  </button>
+                )}
+              </div>
+            </div>
+
+            {/* H-3 Reminders & PWA */}
+            <div className="border-t border-slate-100 pt-3 dark:border-slate-800">
+              <div className="flex items-center justify-between">
+                <div className="flex items-center gap-2">
+                  <Bell className="h-4 w-4 text-teal-600" />
+                  <span className="text-xs font-semibold">Notifikasi Pengingat H-3 Jatuh Tempo</span>
+                </div>
+                <span className="font-mono text-xs text-slate-500">
+                  {profile.h3_notifications_enabled && notifPermission === 'granted' ? 'Aktif' : 'Nonaktif'}
+                </span>
+              </div>
+              <div className="mt-2 flex flex-wrap gap-2">
+                <button
+                  type="button"
+                  onClick={handleToggleH3Notifications}
+                  className="rounded-lg border border-slate-200 px-3.5 py-2 text-xs font-medium hover:bg-slate-50 dark:border-slate-700 dark:hover:bg-slate-800"
+                >
+                  {profile.h3_notifications_enabled ? 'Nonaktifkan Notifikasi H-3' : 'Aktifkan Notifikasi H-3'}
+                </button>
+                {notifPermission === 'granted' && (
+                  <button
+                    type="button"
+                    onClick={handleTestH3Notification}
+                    className="rounded-lg border border-teal-700/40 px-3.5 py-2 text-xs font-semibold text-teal-700 hover:bg-teal-50 dark:text-teal-400"
+                  >
+                    Uji Notifikasi
+                  </button>
+                )}
+              </div>
+            </div>
+
+            <div className="border-t border-slate-100 pt-3 dark:border-slate-800">
+              <div className="mb-2 flex items-center gap-2">
+                <Smartphone className="h-4 w-4 text-teal-600" />
+                <span className="text-xs font-semibold">Aplikasi Android (PWA & Native Kotlin)</span>
+              </div>
+              <div className="flex flex-wrap gap-2">
+                <PWAInstallButton variant="settings" />
+                <a
+                  href="/api/download-android-native"
+                  download="PersonalFinanceManager-Android-Kotlin.zip"
+                  className="flex min-h-[40px] items-center gap-2 rounded-xl border border-slate-200 px-3.5 py-2 text-xs font-semibold text-slate-800 hover:bg-slate-50 dark:border-slate-700 dark:text-slate-200 dark:hover:bg-slate-800"
+                >
+                  <Download className="h-4 w-4 text-teal-600" />
+                  <span>Unduh Project Android Native (Kotlin .zip)</span>
+                </a>
+              </div>
+              <p className="mt-2 text-[11px] text-slate-500">
+                Paket Android native mencakup Jetpack Compose Material 3, BiometricPrompt, pengingat WorkManager H-3, sinkronisasi Google Apps Script, dan workflow GitHub Actions APK.
+              </p>
             </div>
           </div>
         </div>
@@ -495,19 +775,22 @@ export const SettingsModule: React.FC = () => {
           </div>
         </div>
 
-        {/* Google Apps Script Tahap 4-7 Integration */}
+        {/* Google Apps Script Tahap 4-7 Two-Way Cloud Sync */}
         <div className="rounded-xl border border-slate-200 bg-white p-5 dark:border-slate-800 dark:bg-slate-900">
-          <div className="flex items-center justify-between">
-            <h3 className="font-display text-sm font-semibold">Sinkronisasi Web App Google Apps Script</h3>
+          <div className="flex items-center justify-between gap-2">
+            <h3 className="font-display text-sm font-semibold">Sinkronisasi Cloud Google Apps Script</h3>
             <button
               type="button"
               onClick={() => setShowGasCode((v) => !v)}
-              className="flex items-center gap-1 text-xs font-semibold text-teal-700 hover:underline dark:text-teal-400"
+              className="flex items-center gap-1 text-xs font-semibold text-teal-700 hover:underline dark:text-teal-400 shrink-0"
             >
               <Code2 className="h-4 w-4" />
-              <span>{showGasCode ? 'Tutup Kode GAS' : 'Lihat Kode GAS Tahap 4–7'}</span>
+              <span>{showGasCode ? 'Tutup Kode GAS' : 'Lihat Kode GAS'}</span>
             </button>
           </div>
+          <p className="mt-1 text-xs text-slate-500">
+            Sinkronisasi dua arah menyimpan seluruh 23 tabel ke Google Drive melalui Web App Apps Script Anda.
+          </p>
           <div className="mt-3 space-y-3 text-xs">
             <input
               type="url"
@@ -516,15 +799,59 @@ export const SettingsModule: React.FC = () => {
               placeholder="https://script.google.com/macros/s/.../exec"
               className="h-10 w-full rounded-lg border border-slate-200 px-3 font-mono text-xs dark:border-slate-700 dark:bg-slate-800"
             />
-            <button
-              type="button"
-              disabled={gasTesting}
-              onClick={testGasConnection}
-              className="flex items-center gap-1.5 rounded-lg border border-teal-700/40 bg-teal-50 px-3.5 py-2 font-semibold text-teal-800 hover:bg-teal-100 dark:bg-teal-950/60 dark:text-teal-300"
-            >
-              <RefreshCw className={`h-3.5 w-3.5 ${gasTesting ? 'animate-spin' : ''}`} />
-              <span>{gasTesting ? 'Menguji...' : 'Uji Koneksi Web App GAS'}</span>
-            </button>
+            <div className="flex flex-wrap gap-2">
+              <button
+                type="button"
+                disabled={gasTesting || syncStatus === 'syncing'}
+                onClick={handlePushCloud}
+                className="flex items-center gap-1.5 rounded-lg bg-teal-700 px-3.5 py-2 font-semibold text-white hover:bg-teal-800 disabled:opacity-50"
+              >
+                <CloudUpload className="h-3.5 w-3.5" />
+                <span>{syncStatus === 'syncing' ? 'Menyinkronkan...' : 'Push ke Cloud'}</span>
+              </button>
+              <button
+                type="button"
+                disabled={gasTesting || syncStatus === 'syncing'}
+                onClick={handlePullCloud}
+                className="flex items-center gap-1.5 rounded-lg border border-teal-700/40 bg-teal-50 px-3.5 py-2 font-semibold text-teal-800 hover:bg-teal-100 disabled:opacity-50 dark:bg-teal-950/60 dark:text-teal-300"
+              >
+                <CloudDownload className="h-3.5 w-3.5" />
+                <span>Pull dari Cloud</span>
+              </button>
+              <button
+                type="button"
+                disabled={gasTesting}
+                onClick={testGasConnection}
+                className="flex items-center gap-1.5 rounded-lg border border-slate-200 px-3.5 py-2 font-medium hover:bg-slate-50 dark:border-slate-700 dark:hover:bg-slate-800"
+              >
+                <RefreshCw className={`h-3.5 w-3.5 ${gasTesting ? 'animate-spin' : ''}`} />
+                <span>{gasTesting ? 'Menguji...' : 'Uji Koneksi'}</span>
+              </button>
+            </div>
+
+            <div className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-slate-100 bg-slate-50 px-3 py-2 dark:border-slate-800 dark:bg-slate-800/40">
+              <label className="flex cursor-pointer items-center gap-2 font-medium text-slate-700 dark:text-slate-300">
+                <input
+                  type="checkbox"
+                  checked={Boolean(profile.auto_sync_gas)}
+                  onChange={(e) => {
+                    updateProfile(
+                      { auto_sync_gas: e.target.checked, gas_webapp_url: gasUrl.trim() },
+                      e.target.checked ? 'Aktifkan auto-sync Google Apps Script' : 'Nonaktifkan auto-sync GAS'
+                    );
+                    showToast(e.target.checked ? 'Sinkronisasi otomatis diaktifkan' : 'Sinkronisasi otomatis dimatikan');
+                  }}
+                  className="h-4 w-4 rounded accent-teal-700"
+                />
+                <span>Auto-sync otomatis setiap perubahan data</span>
+              </label>
+              <span className="font-mono text-[11px] text-slate-500 tabular-nums">
+                {profile.last_synced_at
+                  ? `Terakhir: ${formatDateDDMMYYYY(profile.last_synced_at)}`
+                  : 'Belum pernah sync'}
+              </span>
+            </div>
+
             {gasTestOutput && (
               <pre className="max-h-40 overflow-auto rounded-lg bg-slate-950 p-3 font-mono text-[11px] text-slate-200">
                 {gasTestOutput}
@@ -603,6 +930,24 @@ export const SettingsModule: React.FC = () => {
           resetDemoDatabase();
           setResetOpen(false);
           showToast('Database dikembalikan ke kondisi awal');
+        }}
+      />
+
+      <ConfirmModal
+        open={Boolean(pendingPull)}
+        title="Terapkan Snapshot Cloud dari Google Apps Script?"
+        description={`Snapshot cloud berisi ${pendingPull?.snapshot.Transactions.length ?? 0} transaksi (${
+          pendingPull?.syncedAt ? `disinkronkan ${formatDateDDMMYYYY(pendingPull.syncedAt)}` : 'terbaru'
+        }). Data lokal saat ini akan diperbarui dengan isi snapshot cloud.`}
+        confirmLabel="Terapkan Data Cloud"
+        variant="warning"
+        onCancel={() => setPendingPull(null)}
+        onConfirm={() => {
+          if (pendingPull) {
+            applyPulledDatabase(pendingPull.snapshot);
+            showToast('Data berhasil dipulihkan dari Google Apps Script');
+          }
+          setPendingPull(null);
         }}
       />
     </div>

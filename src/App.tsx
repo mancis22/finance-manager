@@ -1,5 +1,5 @@
 import React, { useState } from 'react';
-import { Lock } from 'lucide-react';
+import { Fingerprint, Lock } from 'lucide-react';
 import { FinanceProvider, useFinance } from './context/FinanceContext';
 import { Layout } from './components/Layout';
 import { DashboardModule } from './modules/DashboardModule';
@@ -20,10 +20,15 @@ import { HelpCenterModule } from './modules/HelpCenterModule';
 import { t } from './utils/i18n';
 
 const FinanceWorkspace: React.FC = () => {
-  const { activeModule, setActiveModule, isLocked, unlockWithPin, lang } = useFinance();
+  const { activeModule, setActiveModule, isLocked, profile, unlockWithPin, unlockWithBiometric, lang } =
+    useFinance();
   const [pinInput, setPinInput] = useState('');
-  const [pinError, setPinError] = useState(false);
+  const [pinError, setPinError] = useState<string | null>(null);
+  const [biometricBusy, setBiometricBusy] = useState(false);
   const [quickTxSignal, setQuickTxSignal] = useState(0);
+
+  const hasPin = Boolean(profile?.pin_enabled && profile?.pin_hash);
+  const hasBiometric = Boolean(profile?.biometric_enabled && profile?.biometric_credential_id);
 
   if (isLocked) {
     return (
@@ -31,46 +36,82 @@ const FinanceWorkspace: React.FC = () => {
         <form
           onSubmit={(e) => {
             e.preventDefault();
+            if (!hasPin) return;
             if (unlockWithPin(pinInput)) {
               setPinInput('');
-              setPinError(false);
+              setPinError(null);
             } else {
-              setPinError(true);
+              setPinError(lang === 'id' ? 'PIN tidak sesuai.' : 'Incorrect PIN.');
             }
           }}
-          className="w-full max-w-sm rounded-xl border border-slate-200 bg-white p-6 shadow-xl dark:border-slate-800 dark:bg-slate-900"
+          className="w-full max-w-sm rounded-2xl border border-slate-200 bg-white p-6 shadow-xl dark:border-slate-800 dark:bg-slate-900"
         >
-          <div className="flex h-11 w-11 items-center justify-center rounded-lg bg-teal-50 text-teal-700 dark:bg-teal-950/60 dark:text-teal-400">
+          <div className="flex h-11 w-11 items-center justify-center rounded-xl bg-teal-50 text-teal-700 dark:bg-teal-950/60 dark:text-teal-400">
             <Lock className="h-5 w-5" />
           </div>
           <h1 className="mt-4 font-display text-lg font-bold text-slate-900 dark:text-white">
             {t('lockScreenTitle', lang)}
           </h1>
-          <p className="mt-1 text-xs text-slate-500">{t('enterPin', lang)}</p>
+          <p className="mt-1 text-xs text-slate-500">
+            {hasPin
+              ? t('enterPin', lang)
+              : lang === 'id'
+              ? 'Verifikasi biometrik perangkat untuk membuka aplikasi.'
+              : 'Verify device biometrics to unlock.'}
+          </p>
 
-          <input
-            type="password"
-            maxLength={6}
-            autoFocus
-            value={pinInput}
-            onChange={(e) => {
-              setPinInput(e.target.value.replace(/\D/g, ''));
-              setPinError(false);
-            }}
-            placeholder="••••••"
-            className="mt-4 h-11 w-full rounded-lg border border-slate-200 px-3 text-center font-mono text-lg tracking-widest dark:border-slate-700 dark:bg-slate-800"
-          />
-          {pinError && (
-            <p className="mt-2 text-xs font-medium text-rose-600">
-              {lang === 'id' ? 'PIN tidak sesuai.' : 'Incorrect PIN.'}
-            </p>
+          {hasPin && (
+            <>
+              <input
+                type="password"
+                maxLength={6}
+                autoFocus
+                value={pinInput}
+                onChange={(e) => {
+                  setPinInput(e.target.value.replace(/\D/g, ''));
+                  setPinError(null);
+                }}
+                placeholder="••••••"
+                className="mt-4 h-11 w-full rounded-xl border border-slate-200 px-3 text-center font-mono text-lg tracking-widest dark:border-slate-700 dark:bg-slate-800"
+              />
+              <button
+                type="submit"
+                className="mt-3 h-11 w-full rounded-xl bg-teal-700 text-sm font-semibold text-white hover:bg-teal-800"
+              >
+                {t('unlock', lang)}
+              </button>
+            </>
           )}
-          <button
-            type="submit"
-            className="mt-4 h-11 w-full rounded-lg bg-teal-700 text-sm font-semibold text-white hover:bg-teal-800"
-          >
-            {t('unlock', lang)}
-          </button>
+
+          {hasBiometric && (
+            <button
+              type="button"
+              disabled={biometricBusy}
+              onClick={async () => {
+                setBiometricBusy(true);
+                setPinError(null);
+                const res = await unlockWithBiometric();
+                if (!res.ok) {
+                  setPinError(res.error || 'Verifikasi biometrik gagal.');
+                }
+                setBiometricBusy(false);
+              }}
+              className="mt-3 flex h-11 w-full items-center justify-center gap-2 rounded-xl border border-teal-700/40 bg-teal-50 text-sm font-semibold text-teal-800 hover:bg-teal-100 disabled:opacity-50 dark:bg-teal-950/60 dark:text-teal-300"
+            >
+              <Fingerprint className="h-4 w-4" />
+              <span>
+                {biometricBusy
+                  ? lang === 'id'
+                    ? 'Memverifikasi...'
+                    : 'Verifying...'
+                  : lang === 'id'
+                  ? 'Buka dengan Biometrik'
+                  : 'Unlock with Biometrics'}
+              </span>
+            </button>
+          )}
+
+          {pinError && <p className="mt-3 text-xs font-medium text-rose-600">{pinError}</p>}
         </form>
       </div>
     );

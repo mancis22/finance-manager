@@ -145,10 +145,12 @@ export const DashboardModule: React.FC = () => {
     <div className="space-y-6">
       {/* Primary 4 KPI Row */}
       <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 xl:grid-cols-4">
-        <div className="rounded-xl border border-slate-200 bg-white p-5 dark:border-slate-800 dark:bg-slate-900">
+        <div className="rounded-2xl border border-slate-200/90 bg-white p-5 transition-colors hover:border-teal-500/40 dark:border-slate-800 dark:bg-slate-900">
           <div className="flex items-center justify-between text-xs font-medium text-slate-500 dark:text-slate-400">
             <span>{t('totalBalance', lang)}</span>
-            <Wallet className="h-4 w-4 text-teal-600 dark:text-teal-400" />
+            <span className="flex h-8 w-8 items-center justify-center rounded-xl bg-teal-50 text-teal-700 dark:bg-teal-950/60 dark:text-teal-400">
+              <Wallet className="h-4 w-4" />
+            </span>
           </div>
           <p className="mt-2 font-mono text-2xl font-bold tracking-tight text-slate-900 dark:text-white tabular-nums">
             {formatIDR(totalBalance, hide)}
@@ -159,10 +161,12 @@ export const DashboardModule: React.FC = () => {
           </p>
         </div>
 
-        <div className="rounded-xl border border-slate-200 bg-white p-5 dark:border-slate-800 dark:bg-slate-900">
+        <div className="rounded-2xl border border-slate-200/90 bg-white p-5 transition-colors hover:border-emerald-500/40 dark:border-slate-800 dark:bg-slate-900">
           <div className="flex items-center justify-between text-xs font-medium text-slate-500 dark:text-slate-400">
             <span>{t('monthlyIncome', lang)}</span>
-            <ArrowUpRight className="h-4 w-4 text-emerald-600 dark:text-emerald-400" />
+            <span className="flex h-8 w-8 items-center justify-center rounded-xl bg-emerald-50 text-emerald-700 dark:bg-emerald-950/60 dark:text-emerald-400">
+              <ArrowUpRight className="h-4 w-4" />
+            </span>
           </div>
           <p className="mt-2 font-mono text-2xl font-bold tracking-tight text-slate-900 dark:text-white tabular-nums">
             {formatIDR(currentSummary.income, hide)}
@@ -173,10 +177,12 @@ export const DashboardModule: React.FC = () => {
           </p>
         </div>
 
-        <div className="rounded-xl border border-slate-200 bg-white p-5 dark:border-slate-800 dark:bg-slate-900">
+        <div className="rounded-2xl border border-slate-200/90 bg-white p-5 transition-colors hover:border-rose-500/40 dark:border-slate-800 dark:bg-slate-900">
           <div className="flex items-center justify-between text-xs font-medium text-slate-500 dark:text-slate-400">
             <span>{t('monthlyExpense', lang)}</span>
-            <ArrowDownRight className="h-4 w-4 text-rose-600 dark:text-rose-400" />
+            <span className="flex h-8 w-8 items-center justify-center rounded-xl bg-rose-50 text-rose-700 dark:bg-rose-950/60 dark:text-rose-400">
+              <ArrowDownRight className="h-4 w-4" />
+            </span>
           </div>
           <p className="mt-2 font-mono text-2xl font-bold tracking-tight text-slate-900 dark:text-white tabular-nums">
             {formatIDR(currentSummary.expense, hide)}
@@ -187,10 +193,12 @@ export const DashboardModule: React.FC = () => {
           </p>
         </div>
 
-        <div className="rounded-xl border border-slate-200 bg-white p-5 dark:border-slate-800 dark:bg-slate-900">
+        <div className="rounded-2xl border border-slate-200/90 bg-white p-5 transition-colors hover:border-teal-500/40 dark:border-slate-800 dark:bg-slate-900">
           <div className="flex items-center justify-between text-xs font-medium text-slate-500 dark:text-slate-400">
             <span>{t('netCashflow', lang)}</span>
-            <TrendingUp className="h-4 w-4 text-teal-600 dark:text-teal-400" />
+            <span className="flex h-8 w-8 items-center justify-center rounded-xl bg-slate-100 text-teal-700 dark:bg-slate-800 dark:text-teal-400">
+              <TrendingUp className="h-4 w-4" />
+            </span>
           </div>
           <p
             className={`mt-2 font-mono text-2xl font-bold tracking-tight tabular-nums ${
@@ -212,7 +220,7 @@ export const DashboardModule: React.FC = () => {
         <button
           type="button"
           onClick={() => setActiveModule('budgets')}
-          className="rounded-xl border border-slate-200 bg-white p-4 text-left transition-colors hover:border-teal-500/50 dark:border-slate-800 dark:bg-slate-900"
+          className="rounded-2xl border border-slate-200/90 bg-white p-4 text-left transition-colors hover:border-teal-500/50 dark:border-slate-800 dark:bg-slate-900"
         >
           <div className="flex items-center justify-between text-xs text-slate-500 dark:text-slate-400">
             <span>{t('budgetSummary', lang)}</span>
@@ -240,7 +248,7 @@ export const DashboardModule: React.FC = () => {
         <button
           type="button"
           onClick={() => setActiveModule('savings')}
-          className="rounded-xl border border-slate-200 bg-white p-4 text-left transition-colors hover:border-teal-500/50 dark:border-slate-800 dark:bg-slate-900"
+          className="rounded-2xl border border-slate-200/90 bg-white p-4 text-left transition-colors hover:border-teal-500/50 dark:border-slate-800 dark:bg-slate-900"
         >
           <div className="flex items-center justify-between text-xs text-slate-500 dark:text-slate-400">
             <span>{t('savingsProgress', lang)}</span>
@@ -257,7 +265,7 @@ export const DashboardModule: React.FC = () => {
         <button
           type="button"
           onClick={() => setActiveModule('emergency')}
-          className="rounded-xl border border-slate-200 bg-white p-4 text-left transition-colors hover:border-teal-500/50 dark:border-slate-800 dark:bg-slate-900"
+          className="rounded-2xl border border-slate-200/90 bg-white p-4 text-left transition-colors hover:border-teal-500/50 dark:border-slate-800 dark:bg-slate-900"
         >
           <div className="flex items-center justify-between text-xs text-slate-500 dark:text-slate-400">
             <span>
@@ -276,7 +284,7 @@ export const DashboardModule: React.FC = () => {
         <button
           type="button"
           onClick={() => setActiveModule('debts')}
-          className="rounded-xl border border-slate-200 bg-white p-4 text-left transition-colors hover:border-teal-500/50 dark:border-slate-800 dark:bg-slate-900"
+          className="rounded-2xl border border-slate-200/90 bg-white p-4 text-left transition-colors hover:border-teal-500/50 dark:border-slate-800 dark:bg-slate-900"
         >
           <div className="flex items-center justify-between text-xs text-slate-500 dark:text-slate-400">
             <span>{t('totalDebt', lang)} / {t('totalReceivable', lang)}</span>
@@ -293,7 +301,7 @@ export const DashboardModule: React.FC = () => {
 
       {/* Charts Section */}
       <div className="grid grid-cols-1 gap-6 lg:grid-cols-2">
-        <div className="rounded-xl border border-slate-200 bg-white p-5 dark:border-slate-800 dark:bg-slate-900">
+        <div className="rounded-2xl border border-slate-200/90 bg-white p-5 dark:border-slate-800 dark:bg-slate-900">
           <h2 className="font-display text-sm font-semibold text-slate-900 dark:text-white">
             {lang === 'id' ? 'Pemasukan & Pengeluaran (6 Bulan)' : 'Income & Expenses (6 Months)'}
           </h2>
@@ -307,7 +315,7 @@ export const DashboardModule: React.FC = () => {
           </div>
         </div>
 
-        <div className="rounded-xl border border-slate-200 bg-white p-5 dark:border-slate-800 dark:bg-slate-900">
+        <div className="rounded-2xl border border-slate-200/90 bg-white p-5 dark:border-slate-800 dark:bg-slate-900">
           <h2 className="font-display text-sm font-semibold text-slate-900 dark:text-white">
             {lang === 'id' ? 'Tren Arus Kas Bersih' : 'Net Cash Flow Trend'}
           </h2>
@@ -319,7 +327,7 @@ export const DashboardModule: React.FC = () => {
 
       {/* Category Spending + Financial Analysis + Alerts + Upcoming Bills */}
       <div className="grid grid-cols-1 gap-6 lg:grid-cols-3">
-        <div className="rounded-xl border border-slate-200 bg-white p-5 dark:border-slate-800 dark:bg-slate-900">
+        <div className="rounded-2xl border border-slate-200/90 bg-white p-5 dark:border-slate-800 dark:bg-slate-900">
           <h2 className="font-display text-sm font-semibold text-slate-900 dark:text-white">
             {lang === 'id' ? 'Pengeluaran per Kategori' : 'Spending by Category'}
           </h2>
@@ -328,7 +336,7 @@ export const DashboardModule: React.FC = () => {
           </div>
         </div>
 
-        <div className="rounded-xl border border-slate-200 bg-white p-5 dark:border-slate-800 dark:bg-slate-900">
+        <div className="rounded-2xl border border-slate-200/90 bg-white p-5 dark:border-slate-800 dark:bg-slate-900">
           <div className="flex items-center justify-between">
             <h2 className="font-display text-sm font-semibold text-slate-900 dark:text-white">
               {t('financialHealth', lang)}
@@ -372,7 +380,7 @@ export const DashboardModule: React.FC = () => {
           </dl>
         </div>
 
-        <div className="rounded-xl border border-slate-200 bg-white p-5 dark:border-slate-800 dark:bg-slate-900">
+        <div className="rounded-2xl border border-slate-200/90 bg-white p-5 dark:border-slate-800 dark:bg-slate-900">
           <div className="flex items-center justify-between">
             <h2 className="font-display text-sm font-semibold text-slate-900 dark:text-white">
               {t('notifications', lang)} & {t('upcomingBills', lang)}

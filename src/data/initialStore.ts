@@ -34,6 +34,11 @@ export function createInitialDatabase(): FinanceDatabase {
         hide_balances: false,
         gas_webapp_url:
           'https://script.google.com/macros/s/AKfycbzDfXvGs2fLDSTfbMRHwxziEeON5K6aslBd4DbO-vn94WIxvH4BiRtTKHCAzbXIKB97-w/exec',
+        biometric_enabled: false,
+        biometric_credential_id: '',
+        auto_sync_gas: false,
+        last_synced_at: '',
+        h3_notifications_enabled: false,
       },
     ],
     FamilyMembers: [
