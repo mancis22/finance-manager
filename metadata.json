@@ -1,0 +1,8 @@
+{
+  "name": "Personal Finance Manager",
+  "description": "Aplikasi pengelolaan keuangan pribadi dan keluarga dengan pencatatan transaksi tunggal, anggaran, tabungan, dana darurat, utang-piutang, perencanaan keuangan, laporan, dan dokumen.",
+  "requestFramePermissions": [],
+  "majorCapabilities": [
+    "MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"
+  ]
+}
